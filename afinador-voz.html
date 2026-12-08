@@ -1,0 +1,1515 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Afinador de voz</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+  /* Diseño: una columna de lectura (nota + medidor) junto a un gráfico de la línea de tu voz;
+     debajo, tres paneles de trabajo (objetivo, resultados, resumen para tu profe). */
+  :root {
+    --bg: #EEF1F4;
+    --surface: #FFFFFF;
+    --ink: #16202A;
+    --muted: #5B6877;
+    --line: #D3DAE2;
+    --accent: #D6336C;
+    --good: #178A63;
+    --font-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+    --font-body: "Inter", "Segoe UI", system-ui, sans-serif;
+    --font-data: "JetBrains Mono", ui-monospace, Consolas, monospace;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #11161C;
+      --surface: #1A212A;
+      --ink: #E7ECF2;
+      --muted: #93A0AF;
+      --line: #2B3541;
+      --accent: #FF5C93;
+      --good: #3DD6A0;
+      color-scheme: dark;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.5 var(--font-body);
+    padding-block: 28px 56px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  .wrap { max-width: 1060px; margin: 0 auto; display: grid; gap: 16px; }
+
+  header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 14px 24px; }
+  h1 { font: 800 clamp(1.7rem, 4vw, 2.4rem)/1.05 var(--font-display); letter-spacing: -0.02em; margin: 0; text-wrap: balance; }
+  header p { margin: 6px 0 0; color: var(--muted); max-width: 52ch; }
+  .headctl { display: grid; gap: 6px; justify-items: end; }
+  #status { font-size: 13px; color: var(--muted); min-height: 1.3em; text-align: right; max-width: 38ch; }
+  #status.err, #micInfo.err { color: var(--accent); font-weight: 600; }
+  .microw { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
+  #micSel { max-width: 280px; min-width: 0; }
+  #micInfo { text-align: right; max-width: 46ch; min-height: 1.3em; }
+  .lessonhead { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+  .lessonhead select { padding: 5px 10px; font-size: 13px; }
+
+  button, select {
+    font: 500 14px var(--font-body);
+    color: var(--ink);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 9px 14px;
+    cursor: pointer;
+  }
+  button:hover, select:hover { border-color: var(--muted); }
+  button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; padding: 11px 20px; }
+  button.primary:hover { filter: brightness(1.06); }
+  button.primary.on { background: var(--surface); color: var(--ink); border-color: var(--line); }
+
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px; min-width: 0; }
+  .label { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+
+  .top { display: grid; grid-template-columns: minmax(250px, 330px) minmax(0, 1fr); gap: 16px; }
+  .readout { display: grid; gap: 10px; align-content: start; }
+  .note { font: 800 clamp(4.2rem, 9vw, 6.4rem)/1 var(--font-display); letter-spacing: -0.03em; min-height: 1em; }
+  .note sub { font-size: 0.32em; font-weight: 600; vertical-align: baseline; margin-left: 2px; color: var(--muted); letter-spacing: 0; }
+  .note.none { color: var(--line); }
+  .sub { font: 500 13px var(--font-data); color: var(--muted); min-height: 1.4em; }
+  .cents { font: 500 26px var(--font-data); font-variant-numeric: tabular-nums; min-height: 1.3em; }
+  .meter { position: relative; height: 16px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 8%, transparent); overflow: hidden; }
+  .meter .zone { position: absolute; left: 25%; width: 50%; top: 0; bottom: 0; background: color-mix(in srgb, var(--good) 28%, transparent); }
+  .meter .mid { position: absolute; left: calc(50% - 1px); width: 2px; top: 0; bottom: 0; background: var(--muted); opacity: 0.6; }
+  .meter .needle { position: absolute; top: -2px; bottom: -2px; width: 5px; margin-left: -2.5px; border-radius: 3px; background: var(--accent); left: 50%; opacity: 0.25; transition: opacity 0.15s; }
+  .meter .needle.live { opacity: 1; }
+  .meter .needle.ok { background: var(--good); }
+  .scale { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+  .verdict { font-weight: 600; min-height: 3em; }
+  .verdict.ok { color: var(--good); }
+  .level { display: grid; gap: 4px; margin-top: 4px; }
+  .level .bar { height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--ink) 8%, transparent); overflow: hidden; }
+  .level .bar i { display: block; height: 100%; width: 0; background: var(--muted); }
+
+  .graph { position: relative; padding: 0; overflow: hidden; display: grid; }
+  #cv { width: 100%; height: 340px; display: block; }
+  .empty { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; gap: 4px; padding: 24px; color: var(--muted); pointer-events: none; }
+  .empty b { color: var(--ink); font: 600 18px var(--font-display); }
+
+  .panels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .panel { display: grid; gap: 12px; align-content: start; }
+  .panel h2 { font: 600 17px var(--font-display); margin: 0; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .row select { flex: 1 1 140px; min-width: 0; }
+  .hint { color: var(--muted); font-size: 13px; margin: 0; }
+  .stats { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; }
+  .stats dt { color: var(--muted); }
+  .stats dd { margin: 0; font: 500 14px var(--font-data); text-align: right; font-variant-numeric: tabular-nums; }
+  textarea { width: 100%; min-height: 150px; resize: vertical; font: 500 12.5px/1.55 var(--font-data); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+
+  .lesson { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px 24px; align-items: start; border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+  .lesson h2 { font: 600 17px var(--font-display); margin: 2px 0 0; }
+  .lesson .line { font: 600 clamp(1.2rem, 2.6vw, 1.6rem)/1.3 var(--font-display); margin: 8px 0 4px; min-height: 2.6em; text-wrap: balance; }
+  .lesson .ctl { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+  .steps { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 0; }
+  .steps li { font-size: 12.5px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  .steps li.active { border-color: var(--accent); color: var(--ink); font-weight: 600; }
+  .steps li.done { color: var(--good); border-color: color-mix(in srgb, var(--good) 50%, var(--line)); }
+  .steps li.done::before { content: "✓ "; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .recbar { display: grid; grid-template-columns: minmax(0, 1.3fr) auto minmax(0, 1fr); gap: 12px 24px; align-items: center; }
+  .recbar h2 { font: 600 17px var(--font-display); margin: 0 0 4px; }
+  .recctl { display: flex; gap: 8px; }
+  button.rec { font-weight: 600; display: inline-flex; align-items: center; gap: 8px; }
+  button.rec::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+  button.rec.on::before { border-radius: 2px; }
+  .recprog { display: grid; gap: 6px; min-width: 0; }
+  .recprog .bar { height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--ink) 8%, transparent); overflow: hidden; }
+  .recprog .bar i { display: block; height: 100%; width: 0; background: var(--accent); }
+
+  .song { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 16px 24px; align-items: start; }
+  .songhead { grid-column: 1 / -1; }
+  .songhead h2 { font: 600 17px var(--font-display); margin: 0 0 4px; }
+  .songhead p { margin: 0; }
+  .songform { display: grid; gap: 6px; min-width: 0; }
+  .songform label { margin-top: 4px; }
+  .songform input, .songform select { font: 14px var(--font-body); color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; width: 100%; min-width: 0; }
+  .songform .row { margin-top: 8px; }
+  .btnlink { display: inline-flex; align-items: center; padding: 9px 14px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); text-decoration: none; font: 500 14px var(--font-body); }
+  .btnlink:hover { border-color: var(--muted); }
+  .ytwrap { position: relative; aspect-ratio: 16 / 9; max-width: 100%; background: color-mix(in srgb, var(--ink) 6%, transparent); border-radius: 10px; overflow: hidden; }
+  .ytwrap iframe, #ytPlayer { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+  .ytempty { position: absolute; inset: 0; display: grid; place-content: center; color: var(--muted); text-align: center; padding: 16px; }
+
+  @media (max-width: 860px) {
+    .song { grid-template-columns: 1fr; }
+    .recbar { grid-template-columns: 1fr; }
+    .lesson { grid-template-columns: 1fr; }
+    .lesson .ctl { justify-content: flex-start; }
+    .top { grid-template-columns: 1fr; }
+    .panels { grid-template-columns: 1fr; }
+    .headctl { justify-items: start; }
+    #status, #micInfo { text-align: left; }
+    .microw { justify-content: flex-start; }
+    #cv { height: 280px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .meter .needle { transition: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Afinador de voz</h1>
+      <p>Canta una nota larga, «aaaa», y mira dónde cae la línea. Si se queda sobre una raya, estás afinando.</p>
+    </div>
+    <div class="headctl">
+      <div class="microw">
+        <label for="micSel" class="hint">Micrófono</label>
+        <select id="micSel"><option value="">Predeterminado</option></select>
+        <button id="micBtn" class="primary" type="button">Activar micrófono</button>
+      </div>
+      <div id="status" role="status">El micrófono está apagado. El audio se analiza en tu equipo y no se envía a ningún sitio.</div>
+      <div id="micInfo" class="hint"></div>
+    </div>
+  </header>
+
+  <section class="card lesson" aria-labelledby="h-lesson">
+    <div>
+      <div class="lessonhead">
+        <label class="label" for="lessonSel">Clase guiada con voz</label>
+        <select id="lessonSel">
+          <option value="1">Lección 1 · Respiración y notas largas</option>
+          <option value="2">Lección 2 · Notas quietas y sirenas lentas</option>
+          <option value="3" selected>Lección 3 · Bolero: finales de frase y legato</option>
+        </select>
+      </div>
+      <h2 id="h-lesson">Bolero: finales de frase y legato · unos 6 minutos</h2>
+      <p class="line" id="lessonLine" aria-live="polite">Ponte auriculares: así el micrófono no recoge la voz de la clase ni las notas de referencia.</p>
+      <p class="hint" id="voiceInfo">&nbsp;</p>
+    </div>
+    <div class="ctl">
+      <button id="lessonStart" class="primary" type="button">Empezar clase</button>
+      <button id="lessonSkip" type="button" hidden>Saltar paso</button>
+      <button id="lessonStop" type="button" hidden>Terminar</button>
+    </div>
+    <ol class="steps" id="lessonSteps" aria-label="Pasos de la clase">
+      <li>Respiración rápida</li><li>Tarareo</li><li>Final de frase</li><li>Legato</li><li>Subida con apoyo</li><li>Remate de bolero</li>
+    </ol>
+  </section>
+
+  <main class="top">
+    <section class="card readout" aria-label="Nota que cantas ahora">
+      <div class="label">Nota que cantas</div>
+      <div class="note none" id="note">—</div>
+      <div class="sub" id="sub">&nbsp;</div>
+      <div class="cents" id="cents">&nbsp;</div>
+      <div class="meter" aria-hidden="true">
+        <div class="zone"></div><div class="mid"></div><div class="needle" id="needle"></div>
+      </div>
+      <div class="scale" aria-hidden="true"><span>Grave</span><span>Afinado</span><span>Agudo</span></div>
+      <div class="verdict" id="verdict">Activa el micrófono para empezar.</div>
+      <div class="level">
+        <div class="label" style="font-size:11px">Nivel del micrófono</div>
+        <div class="bar"><i id="levelBar"></i></div>
+      </div>
+    </section>
+
+    <section class="card graph" aria-label="Línea de tu voz en los últimos 8 segundos">
+      <canvas id="cv"></canvas>
+      <div class="empty" id="empty"><b>Aquí aparecerá la línea de tu voz</b><span>Últimos 8 segundos. Cada raya es una nota exacta.</span></div>
+    </section>
+  </main>
+
+  <section class="card recbar" aria-labelledby="h-rec">
+    <div>
+      <h2 id="h-rec">Grabar para tu profe</h2>
+      <p class="hint">Graba un ejercicio y escribe «listo» en el chat. Analizo tu afinación, vibrato, aire y volumen. La grabación se guarda solo en tu ordenador.</p>
+    </div>
+    <div class="recctl">
+      <select id="recDur" aria-label="Duración de la grabación">
+        <option value="10">10 s</option>
+        <option value="15" selected>15 s</option>
+        <option value="30">30 s</option>
+        <option value="60">60 s</option>
+      </select>
+      <button id="recBtn" class="rec" type="button">Grabar</button>
+    </div>
+    <div class="recprog">
+      <div class="bar"><i id="recBar"></i></div>
+      <div id="recMsg" class="hint" role="status">Lista para grabar. Antes de empezar hay una cuenta atrás de 3 segundos.</div>
+    </div>
+  </section>
+
+  <section class="card song" aria-labelledby="h-song">
+    <div class="songhead">
+      <h2 id="h-song">Canción completa con karaoke</h2>
+      <p class="hint">Elige una canción, pega el enlace de un karaoke de YouTube y pulsa «Cantar y grabar». La grabación empieza cuando arranca el video y termina sola cuando acaba. Usa auriculares: el micrófono solo debe oír tu voz.</p>
+    </div>
+    <div class="songform">
+      <label for="songList" class="hint">Mis canciones</label>
+      <select id="songList"></select>
+      <label for="songTitle" class="hint">Canción</label>
+      <input id="songTitle" type="text" placeholder="Por ejemplo: Sabor a mí" autocomplete="off">
+      <label for="songUrl" class="hint">Enlace del karaoke en YouTube</label>
+      <input id="songUrl" type="text" placeholder="https://www.youtube.com/watch?v=…" autocomplete="off">
+      <div class="row">
+        <a id="ytSearch" class="btnlink" href="https://www.youtube.com/results?search_query=karaoke" target="_blank" rel="noopener">Buscar karaoke en YouTube</a>
+        <button id="songLoad" type="button">Cargar video</button>
+        <button id="songGo" class="rec" type="button">Cantar y grabar</button>
+        <button id="songExt" type="button">Abrir en YouTube y grabar</button>
+      </div>
+      <div id="songMsg" class="hint" role="status">Si el tono te queda alto, busca versiones con «tono bajo» o «-2». Sin enlace, se graba sin video (hasta 8 minutos).</div>
+      <a id="ytOpen" class="hint" href="https://www.youtube.com/" target="_blank" rel="noopener" hidden>Abrir este video en YouTube</a>
+    </div>
+    <div class="ytwrap"><div id="ytPlayer"></div><div class="ytempty" id="ytEmpty">Aquí aparecerá el video del karaoke, con la letra</div></div>
+  </section>
+
+  <div class="panels">
+    <section class="card panel" aria-labelledby="h-target">
+      <h2 id="h-target">Nota objetivo</h2>
+      <div class="row">
+        <button id="tDown" type="button" aria-label="Bajar medio tono">−½</button>
+        <select id="target" aria-label="Nota objetivo"></select>
+        <button id="tUp" type="button" aria-label="Subir medio tono">+½</button>
+      </div>
+      <div class="row"><button id="playTone" type="button">Escuchar la nota</button></div>
+      <p class="hint">Escúchala, cántala y mantenla. Vale cualquier octava, elige la que te resulte cómoda. Mejor con auriculares, para que el micrófono no recoja la nota de referencia.</p>
+      <dl class="stats">
+        <dt>Racha afinada</dt><dd id="streak">0,0 s</dd>
+        <dt>Mejor racha</dt><dd id="best">0,0 s</dd>
+      </dl>
+    </section>
+
+    <section class="card panel" aria-labelledby="h-res">
+      <h2 id="h-res">Tus resultados</h2>
+      <dl class="stats">
+        <dt>Tiempo cantando</dt><dd id="rTime">0 s</dd>
+        <dt>Rango estable</dt><dd id="rRange">—</dd>
+        <dt>Dentro de ±25 ¢</dt><dd id="rIn">—</dd>
+        <dt>Desviación media</dt><dd id="rDev">—</dd>
+      </dl>
+      <p class="hint">Un ¢ (cent) es una centésima de semitono. Con ±25 ¢ casi nadie te oye desafinado. Sin nota objetivo, se mide contra la nota más cercana.</p>
+      <div class="row"><button id="resetBtn" type="button">Reiniciar</button></div>
+    </section>
+
+    <section class="card panel" aria-labelledby="h-sum">
+      <h2 id="h-sum">Resumen para tu profe</h2>
+      <textarea id="summary" readonly aria-label="Resumen de la sesión"></textarea>
+      <div class="row"><button id="copyBtn" type="button">Copiar resumen</button></div>
+      <p class="hint" id="copyMsg">Pégalo en el chat y ajusto las lecciones a lo que ha salido.</p>
+    </section>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const NOTES_ES = ['Do','Do♯','Re','Re♯','Mi','Fa','Fa♯','Sol','Sol♯','La','La♯','Si'];
+  const NOTES_EN = ['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
+  const pc = m => ((m % 12) + 12) % 12;
+  const oct = m => Math.floor(m / 12) - 1;
+  const nameEs = m => NOTES_ES[pc(m)] + oct(m);
+  const nameEn = m => NOTES_EN[pc(m)] + oct(m);
+  const hzOf = m => 440 * Math.pow(2, (m - 69) / 12);
+  const fmtS = s => s.toFixed(1).replace('.', ',');
+  const median = a => { const b = a.slice().sort((x, y) => x - y); return b[b.length >> 1]; };
+
+  /* ---------- Detección de tono (algoritmo YIN) ---------- */
+  function yin(x, sr) {
+    const W = 1024;
+    const minTau = Math.floor(sr / 1000);
+    const maxTau = Math.min(Math.floor(sr / 70), x.length - W - 1);
+    const d = new Float32Array(maxTau + 1);
+    for (let tau = 1; tau <= maxTau; tau++) {
+      let s = 0;
+      for (let j = 0; j < W; j++) { const diff = x[j] - x[j + tau]; s += diff * diff; }
+      d[tau] = s;
+    }
+    let run = 0; d[0] = 1;
+    for (let tau = 1; tau <= maxTau; tau++) { run += d[tau]; d[tau] = run > 0 ? d[tau] * tau / run : 1; }
+    let tau = -1;
+    for (let t = Math.max(2, minTau); t <= maxTau; t++) {
+      if (d[t] < 0.15) { while (t + 1 <= maxTau && d[t + 1] < d[t]) t++; tau = t; break; }
+    }
+    if (tau < 0) return null;
+    let better = tau;
+    if (tau > 1 && tau < maxTau) {
+      const a = d[tau - 1], b = d[tau], c = d[tau + 1];
+      const den = 2 * (2 * b - a - c);
+      if (den !== 0) better = tau + (c - a) / den;
+    }
+    return { f: sr / better, clarity: 1 - d[tau] };
+  }
+
+  /* ---------- Estado ---------- */
+  const AC = window.AudioContext || window.webkitAudioContext;
+  let ctx = null, analyser = null, stream = null, buf = null, running = false, raf = 0, micSrc = null;
+  let rec = null;
+  let viewLock = null, viewSpan = null;
+  const frameHooks = new Set();
+  let toneUntil = 0, target = null, lastT = 0;
+  const WINDOW = 8000;
+  const hist = [];
+  let recent = [];
+  let viewC = 60, goalC = 60, needleEma = 0;
+  let S;
+  function resetStats() {
+    S = { total: 0, inTol: 0, sumAbs: 0, low: null, high: null, curNote: null, curTime: 0,
+          streak: 0, best: 0, outTime: 0, silence: 0 };
+  }
+  resetStats();
+
+  /* ---------- Interfaz ---------- */
+  const sel = $('target');
+  const none = document.createElement('option'); none.value = ''; none.textContent = 'Sin objetivo';
+  sel.appendChild(none);
+  for (let m = 36; m <= 84; m++) {
+    const o = document.createElement('option'); o.value = m;
+    o.textContent = nameEs(m) + ' · ' + nameEn(m) + ' · ' + Math.round(hzOf(m)) + ' Hz';
+    sel.appendChild(o);
+  }
+  sel.addEventListener('change', () => { target = sel.value === '' ? null : +sel.value; S.streak = 0; S.outTime = 0; });
+  $('tDown').addEventListener('click', () => stepTarget(-1));
+  $('tUp').addEventListener('click', () => stepTarget(1));
+  function stepTarget(k) {
+    const base = target == null ? 57 : target + k;
+    target = Math.max(36, Math.min(84, base));
+    sel.value = String(target); S.streak = 0; S.outTime = 0;
+  }
+  $('playTone').addEventListener('click', () => {
+    if (target == null) stepTarget(0);
+    playTone(target);
+  });
+  $('resetBtn').addEventListener('click', () => { resetStats(); hist.length = 0; renderStats(true); });
+
+  function setStatus(msg, err) { const s = $('status'); s.textContent = msg; s.className = err ? 'err' : ''; }
+
+  function ensureCtx() {
+    if (!ctx) ctx = new AC();
+    if (ctx.state === 'suspended') ctx.resume();
+    return ctx;
+  }
+  function playTone(m) {
+    const c = ensureCtx();
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = 'triangle'; o.frequency.value = hzOf(m);
+    const t = c.currentTime;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.25, t + 0.05);
+    g.gain.setValueAtTime(0.25, t + 1.9);
+    g.gain.linearRampToValueAtTime(0, t + 2.2);
+    o.connect(g); g.connect(c.destination);
+    o.start(t); o.stop(t + 2.25);
+    toneUntil = performance.now() + 2500;
+  }
+
+  /* ---------- Micrófono ---------- */
+  $('micBtn').addEventListener('click', () => (running ? stop() : start()));
+
+  async function start() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setStatus('Este navegador no permite usar el micrófono desde aquí. Abre el archivo con Chrome o Edge.', true);
+      return;
+    }
+    const constraints = id => ({
+      audio: { deviceId: id ? { exact: id } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+    });
+    let err = null;
+    stream = null;
+    try { stream = await navigator.mediaDevices.getUserMedia(constraints($('micSel').value || micPref)); }
+    catch (e) { err = e; }
+    if (!stream && err && err.name === 'OverconstrainedError') { // el micrófono guardado ya no está conectado
+      try { stream = await navigator.mediaDevices.getUserMedia(constraints(null)); err = null; } catch (e) { err = e; }
+    }
+    if (stream && LOOPBACK.test(stream.getAudioTracks()[0].label)) {
+      // «Mezcla estéreo» graba el sonido del ordenador, no tu voz: se cambia a un micrófono real.
+      const real = (await listMics())[0];
+      stream.getTracks().forEach(t => t.stop()); stream = null;
+      if (real) { try { stream = await navigator.mediaDevices.getUserMedia(constraints(real.deviceId)); } catch (e) { err = e; } }
+      else err = { name: 'NotFoundError' };
+    }
+    if (!stream) {
+      const msg = err && err.name === 'NotFoundError' ? 'No encuentro ningún micrófono conectado.'
+        : 'El navegador ha bloqueado el micrófono. Pulsa el candado de la barra de direcciones, permite el micrófono y vuelve a intentarlo.';
+      setStatus(msg, true);
+      return;
+    }
+    const track = stream.getAudioTracks()[0];
+    const devId = track.getSettings ? track.getSettings().deviceId : null;
+    await listMics();
+    if (devId) { micPref = devId; $('micSel').value = devId; try { localStorage.setItem('micId', devId); } catch (e) { /* sin almacenamiento */ } }
+    // Contexto de audio nuevo en cada arranque, para que use la frecuencia actual del dispositivo.
+    if (ctx) { try { await ctx.close(); } catch (e) { /* ya cerrado */ } ctx = null; }
+    const c = ensureCtx();
+    showMicInfo(track);
+    const src = c.createMediaStreamSource(stream);
+    micSrc = src;
+    analyser = c.createAnalyser();
+    analyser.fftSize = 2048;
+    src.connect(analyser);
+    buf = new Float32Array(analyser.fftSize);
+    running = true; lastT = performance.now(); recent = [];
+    $('micBtn').textContent = 'Detener micrófono';
+    $('micBtn').classList.add('on');
+    $('empty').hidden = true;
+    setStatus('Escuchando. Canta una nota larga y estable.');
+    raf = requestAnimationFrame(frame);
+  }
+  function stop() {
+    if (L.running) { L.abort = true; if (window.speechSynthesis) speechSynthesis.cancel(); }
+    if (rec) finishRec(rec.state !== 'rec');
+    running = false; cancelAnimationFrame(raf);
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = null;
+    $('micBtn').textContent = 'Activar micrófono';
+    $('micBtn').classList.remove('on');
+    setStatus('Micrófono apagado.');
+    $('levelBar').style.width = '0';
+    $('needle').classList.remove('live');
+  }
+
+  /* ---------- Bucle principal ---------- */
+  function frame() {
+    if (!running) return;
+    const now = performance.now();
+    const dt = Math.min(now - lastT, 60) / 1000; lastT = now;
+    analyser.getFloatTimeDomainData(buf);
+    let sum = 0;
+    for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+    const rms = Math.sqrt(sum / buf.length);
+    $('levelBar').style.width = Math.min(100, rms * 600) + '%';
+
+    let m = null;
+    const toneOn = now < toneUntil;
+    if (!toneOn && rms > 0.012) {
+      const r = yin(buf, ctx.sampleRate);
+      if (r && r.clarity >= 0.85 && r.f >= 70 && r.f <= 1000) m = 69 + 12 * Math.log2(r.f / 440);
+    }
+    recent.push(m); if (recent.length > 5) recent.shift();
+    const valid = recent.filter(v => v != null);
+    const ms = (m != null && valid.length >= 3) ? median(valid) : null;
+
+    hist.push({ t: now, m: ms });
+    while (hist.length && now - hist[0].t > WINDOW + 500) hist.shift();
+
+    let dev = null, devSemis = null;
+    if (ms != null) {
+      if (target != null) { let d = ms - target; d -= 12 * Math.round(d / 12); devSemis = d; dev = d * 100; }
+      else { const n = Math.round(ms); devSemis = ms - n; dev = devSemis * 100; }
+      updateStats(ms, dev, dt);
+    } else {
+      S.silence += dt;
+      if (S.silence > 0.4) { S.streak = 0; S.curNote = null; S.curTime = 0; }
+    }
+    frameHooks.forEach(h => h(ms, rms, now, dt));
+    renderReadout(ms, dev, devSemis, toneOn);
+    draw(now);
+    renderStats(false);
+    raf = requestAnimationFrame(frame);
+  }
+
+  function updateStats(ms, dev, dt) {
+    S.silence = 0;
+    S.total += dt; S.sumAbs += Math.abs(dev) * dt;
+    if (Math.abs(dev) <= 25) S.inTol += dt;
+    const n = Math.round(ms);
+    if (n === S.curNote) S.curTime += dt; else { S.curNote = n; S.curTime = dt; }
+    if (S.curTime >= 0.35 && Math.abs(ms - n) <= 0.4) {
+      if (S.low == null || n < S.low) S.low = n;
+      if (S.high == null || n > S.high) S.high = n;
+    }
+    if (target != null) {
+      if (Math.abs(dev) <= 25) { S.streak += dt; S.outTime = 0; S.best = Math.max(S.best, S.streak); }
+      else { S.outTime += dt; if (S.outTime > 0.25) S.streak = 0; }
+    }
+  }
+
+  /* ---------- Lectura de la nota ---------- */
+  let lastNoteKey = '';
+  function renderReadout(ms, dev, devSemis, toneOn) {
+    const noteEl = $('note'), needle = $('needle'), verdict = $('verdict');
+    if (ms == null) {
+      if (lastNoteKey !== 'none') {
+        noteEl.textContent = '—'; noteEl.classList.add('none');
+        $('sub').innerHTML = '&nbsp;'; $('cents').innerHTML = '&nbsp;'; lastNoteKey = 'none';
+      }
+      needle.classList.remove('live', 'ok');
+      verdict.className = 'verdict';
+      verdict.textContent = toneOn ? 'Escucha la nota de referencia…' : 'Canta una nota larga: «aaaa».';
+      return;
+    }
+    const n = Math.round(ms);
+    const key = String(n);
+    if (key !== lastNoteKey) {
+      noteEl.classList.remove('none');
+      noteEl.textContent = NOTES_ES[pc(n)];
+      const sub = document.createElement('sub'); sub.textContent = String(oct(n));
+      noteEl.appendChild(sub);
+      lastNoteKey = key;
+    }
+    $('sub').textContent = nameEn(n) + ' · ' + hzOf(ms).toFixed(1).replace('.', ',') + ' Hz';
+    needleEma = needleEma * 0.7 + Math.max(-50, Math.min(50, dev)) * 0.3;
+    needle.style.left = (needleEma + 50) + '%';
+    needle.classList.add('live');
+    const ok = Math.abs(dev) <= 25;
+    needle.classList.toggle('ok', ok);
+    $('cents').textContent = (dev >= 0 ? '+' : '−') + Math.abs(Math.round(dev)) + ' ¢';
+
+    let text;
+    if (target != null) {
+      if (ok) text = '¡Afinado con el objetivo (' + NOTES_ES[pc(Math.round(target))] + ')!';
+      else if (Math.abs(devSemis) < 1) text = devSemis > 0 ? 'Un poco agudo: baja un poco.' : 'Un poco grave: sube un poco.';
+      else text = 'Estás ' + Math.abs(devSemis).toFixed(1).replace('.', ',') + ' semitonos ' + (devSemis > 0 ? 'más agudo: baja.' : 'más grave: sube.');
+    } else {
+      if (Math.abs(dev) <= 10) text = 'Muy afinado.';
+      else if (ok) text = 'Afinado.';
+      else text = dev > 0 ? 'Algo agudo respecto a esta nota.' : 'Algo grave respecto a esta nota.';
+    }
+    verdict.textContent = text;
+    verdict.className = 'verdict' + (ok ? ' ok' : '');
+  }
+
+  /* ---------- Gráfico ---------- */
+  const cv = $('cv'), g = cv.getContext('2d');
+  let dpr = 1;
+  function resize() {
+    dpr = window.devicePixelRatio || 1;
+    cv.width = Math.round(cv.clientWidth * dpr);
+    cv.height = Math.round(cv.clientHeight * dpr);
+    draw(performance.now());
+  }
+  new ResizeObserver(resize).observe(cv);
+
+  function draw(now) {
+    const W = cv.width, H = cv.height;
+    if (!W || !H) return;
+    const cs = getComputedStyle(document.documentElement);
+    const cInk = cs.getPropertyValue('--ink').trim(), cMuted = cs.getPropertyValue('--muted').trim();
+    const cLine = cs.getPropertyValue('--line').trim();
+    const cAcc = cs.getPropertyValue('--accent').trim(), cGood = cs.getPropertyValue('--good').trim();
+    g.clearRect(0, 0, W, H);
+
+    const span = viewSpan || 14;
+    let tDisp = null;
+    if (viewLock != null) { goalC = viewLock; tDisp = target; } // sirena guiada: vista fija y línea que se mueve
+    else if (target != null) { tDisp = target + 12 * Math.round((viewC - target) / 12); goalC = tDisp; }
+    else {
+      const last = hist.length ? hist[hist.length - 1].m : null;
+      if (last != null) { if (last > viewC + 3) goalC = last - 3; else if (last < viewC - 3) goalC = last + 3; }
+    }
+    viewC += (goalC - viewC) * 0.08;
+    const lo = viewC - span / 2, hi = viewC + span / 2;
+    const LW = 58 * dpr, PAD = 8 * dpr;
+    const yOf = m => H - (m - lo) / (hi - lo) * H;
+    const xOf = t => LW + (W - LW - PAD) * (1 - (now - t) / WINDOW);
+
+    if (tDisp != null) {
+      g.globalAlpha = 0.16; g.fillStyle = cGood;
+      g.fillRect(LW, yOf(tDisp + 0.25), W - LW, yOf(tDisp - 0.25) - yOf(tDisp + 0.25));
+      g.globalAlpha = 1;
+    }
+    g.font = (12 * dpr) + 'px ' + getComputedStyle(document.body).fontFamily;
+    g.textBaseline = 'middle';
+    for (let n = Math.floor(lo); n <= Math.ceil(hi); n++) {
+      const y = yOf(n), natural = ![1, 3, 6, 8, 10].includes(pc(n));
+      const isT = tDisp != null && n === tDisp;
+      g.globalAlpha = isT ? 1 : natural ? 0.55 : 0.18;
+      g.strokeStyle = isT ? cGood : cLine;
+      g.lineWidth = (isT ? 2.5 : 1) * dpr;
+      g.beginPath(); g.moveTo(LW, y); g.lineTo(W, y); g.stroke();
+      g.globalAlpha = 1;
+      if (natural || isT) { g.fillStyle = isT ? cGood : cMuted; g.fillText(nameEs(n), 10 * dpr, y); }
+    }
+
+    let prev = null;
+    g.lineWidth = 3.2 * dpr; g.lineCap = 'round'; g.lineJoin = 'round';
+    for (const p of hist) {
+      if (p.m == null) { prev = null; continue; }
+      let m = p.m;
+      if (tDisp != null && viewLock == null) m -= 12 * Math.round((m - tDisp) / 12);
+      const x = xOf(p.t), y = yOf(m);
+      if (prev && p.t - prev.t < 150) {
+        const ref = tDisp != null ? tDisp : Math.round(m);
+        g.strokeStyle = Math.abs(m - ref) * 100 <= 25 ? cGood : cAcc;
+        g.beginPath(); g.moveTo(prev.x, prev.y); g.lineTo(x, y); g.stroke();
+      }
+      prev = { t: p.t, x, y, m };
+    }
+    if (prev && now - prev.t < 120) {
+      const ref = tDisp != null ? tDisp : Math.round(prev.m);
+      g.fillStyle = Math.abs(prev.m - ref) * 100 <= 25 ? cGood : cAcc;
+      g.beginPath(); g.arc(prev.x, prev.y, 6 * dpr, 0, Math.PI * 2); g.fill();
+    }
+  }
+
+  /* ---------- Resultados y resumen ---------- */
+  let lastSummary = '', statsTick = 0;
+  function summaryText() {
+    const sing = S.total;
+    const lines = ['Sesión de canto (afinador de voz)'];
+    lines.push('Tiempo cantando: ' + fmtS(sing) + ' s');
+    if (S.low != null) lines.push('Rango estable: ' + nameEs(S.low) + ' – ' + nameEs(S.high) + ' (' + (S.high - S.low) + ' semitonos)');
+    else lines.push('Rango estable: sin datos todavía');
+    if (sing > 0.5) {
+      lines.push('Dentro de ±25 cents: ' + Math.round(S.inTol / sing * 100) + ' %');
+      lines.push('Desviación media: ' + Math.round(S.sumAbs / sing) + ' cents');
+    }
+    lines.push(target != null ? 'Objetivo: ' + nameEs(target) + ' (cualquier octava)' : 'Objetivo: ninguno (medido contra la nota más cercana)');
+    if (target != null) lines.push('Mejor racha afinada: ' + fmtS(S.best) + ' s');
+    return lines.join('\n');
+  }
+  function renderStats(force) {
+    const t = performance.now();
+    if (!force && t - statsTick < 250) return;
+    statsTick = t;
+    $('streak').textContent = fmtS(S.streak) + ' s';
+    $('best').textContent = fmtS(S.best) + ' s';
+    $('rTime').textContent = fmtS(S.total) + ' s';
+    $('rRange').textContent = S.low != null ? nameEs(S.low) + ' – ' + nameEs(S.high) : '—';
+    $('rIn').textContent = S.total > 0.5 ? Math.round(S.inTol / S.total * 100) + ' %' : '—';
+    $('rDev').textContent = S.total > 0.5 ? Math.round(S.sumAbs / S.total) + ' ¢' : '—';
+    const txt = summaryText();
+    const ta = $('summary');
+    if (txt !== lastSummary && document.activeElement !== ta) { ta.value = txt; lastSummary = txt; }
+  }
+  $('copyBtn').addEventListener('click', async () => {
+    const ta = $('summary'), msg = $('copyMsg');
+    ta.value = summaryText(); lastSummary = ta.value;
+    try { await navigator.clipboard.writeText(ta.value); msg.textContent = 'Copiado. Pégalo en el chat.'; }
+    catch (e) { ta.focus(); ta.select(); msg.textContent = 'Texto seleccionado: pulsa Ctrl+C para copiarlo.'; }
+  });
+
+  /* ---------- Grabación (WAV mono 16 bits, se guarda vía el servidor local) ---------- */
+  function setRecMsg(t) { $('recMsg').textContent = t; }
+  function encodeWav(samples, sr) {
+    const n = samples.length, ab = new ArrayBuffer(44 + n * 2), v = new DataView(ab);
+    const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE');
+    w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    w(36, 'data'); v.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) {
+      const s = Math.max(-1, Math.min(1, samples[i]));
+      v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+    }
+    return new Blob([ab], { type: 'audio/wav' });
+  }
+  $('recBtn').addEventListener('click', () => {
+    if (rec) finishRec(rec.state !== 'rec');
+    else beginRec();
+  });
+  // Grabación genérica.
+  //   dur: segundos máximos · tipo/titulo: nombre del archivo · countdown: cuenta atrás (s)
+  //   msg: función para los avisos · song: grabación de canción · armed: espera a startRecording()
+  //   (en la canción, cuando arranca el video)
+  async function beginRec(opts = {}) {
+    const msg = opts.msg || setRecMsg;
+    if (location.protocol === 'file:') { msg('Para grabar, abre el afinador desde http://127.0.0.1:8765/ (Claude lo pone en marcha).'); return null; }
+    if (!running) { await start(); if (!running) { msg('Necesito el micrófono para grabar.'); return null; } }
+    if (ctx && ctx.state === 'suspended') { try { await ctx.resume(); } catch (e) { /* sigue intentándolo el navegador */ } }
+    const r = {
+      state: 'countdown', chunks: [], total: 0, dur: opts.dur || +$('recDur').value,
+      tipo: opts.tipo || 'voz', titulo: opts.titulo || '', msg, song: !!opts.song, lastSec: -1
+    };
+    rec = r;
+    updateRecButtons();
+    const cd = opts.countdown == null ? 3 : opts.countdown;
+    for (let k = cd; k > 0; k--) {
+      if (rec !== r) return null;
+      msg('Empieza en ' + k + '…');
+      await new Promise(res => setTimeout(res, 1000));
+    }
+    if (rec !== r) return null;
+    if (opts.armed) { r.state = 'armed'; msg(opts.armedMsg || 'Lista: la grabación empezará sola.'); updateRecButtons(); return r; }
+    startRecording(r);
+    return r;
+  }
+  function startRecording(r) {
+    if (rec !== r || r.proc) return;
+    const proc = ctx.createScriptProcessor(4096, 1, 1);
+    const mute = ctx.createGain(); mute.gain.value = 0;
+    proc.onaudioprocess = e => {
+      if (rec !== r || r.state !== 'rec') return;
+      const d = new Float32Array(e.inputBuffer.getChannelData(0));
+      r.chunks.push(d); r.total += d.length;
+      const secs = r.total / ctx.sampleRate;
+      if (!r.song) $('recBar').style.width = Math.min(100, secs / r.dur * 100) + '%';
+      else if (Math.floor(secs) !== r.lastSec) {
+        r.lastSec = Math.floor(secs);
+        r.msg('Grabando… ' + Math.floor(secs / 60) + ':' + String(Math.floor(secs % 60)).padStart(2, '0') + (r.ext ? '. Cuando acabe la canción, pulsa «Parar y guardar».' : '. Termina sola cuando acabe el video.'));
+      }
+      if (secs >= r.dur) finishRec(false);
+    };
+    micSrc.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+    Object.assign(r, { state: 'rec', proc, mute });
+    updateRecButtons();
+    if (!r.song) r.msg('Grabando… canta ahora.');
+  }
+  function updateRecButtons() {
+    const r = rec, manual = !!(r && !r.song), song = !!(r && r.song), lesson = !!(L && L.running);
+    $('recBtn').textContent = manual ? (r.state === 'rec' ? 'Parar y guardar' : 'Cancelar') : 'Grabar';
+    $('recBtn').classList.toggle('on', manual);
+    $('recBtn').disabled = song || lesson;
+    $('songGo').textContent = song ? (r.state === 'rec' ? 'Parar y guardar' : 'Cancelar') : 'Cantar y grabar';
+    $('songGo').classList.toggle('on', song);
+    $('songGo').disabled = manual || lesson;
+    $('songExt').disabled = manual || lesson || song;
+    $('lessonStart').disabled = !!r;
+  }
+  const fmtDur = s => s >= 60 ? Math.floor(s / 60) + ' min ' + Math.round(s % 60) + ' s' : fmtS(s) + ' s';
+  async function finishRec(cancel) {
+    const r = rec; if (!r) return;
+    rec = null;
+    if (r.proc) {
+      r.proc.onaudioprocess = null;
+      try { micSrc.disconnect(r.proc); } catch (e) { /* ya desconectado */ }
+      r.proc.disconnect(); r.mute.disconnect();
+    }
+    updateRecButtons();
+    $('recBar').style.width = '0';
+    if (cancel) { r.msg('Grabación cancelada.'); return; }
+    if (r.total < ctx.sampleRate) { r.msg('Demasiado corta: graba al menos 1 segundo.'); return; }
+    r.msg('Guardando…');
+    const all = new Float32Array(r.total);
+    let o = 0; for (const c of r.chunks) { all.set(c, o); o += c.length; }
+    try {
+      const j = await uploadWav(all, ctx.sampleRate, r.tipo, r.titulo);
+      r.msg('Guardada: ' + j.nombre + ' (' + fmtDur(r.total / ctx.sampleRate) + '). Escribe «listo» en el chat y la analizo.');
+    } catch (e) {
+      r.msg('No se pudo guardar la grabación. El servidor del afinador funciona solo mientras la sesión con Claude está abierta.');
+    }
+  }
+
+  async function uploadWav(samples, sr, tipo, titulo) {
+    const q = '?tipo=' + encodeURIComponent(tipo) + (titulo ? '&titulo=' + encodeURIComponent(titulo) : '');
+    const res = await fetch('/grabacion' + q, { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: encodeWav(samples, sr) });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const j = await res.json();
+    document.body.dataset.ultimaGrabacion = j.nombre;
+    return j;
+  }
+
+  /* ---------- Voz de la clase (síntesis de voz del navegador) ---------- */
+  const SS = window.speechSynthesis || null;
+  let esVoice = null;
+  function pickVoice() {
+    if (!SS) { $('voiceInfo').textContent = 'Este navegador no puede hablar: sigue las indicaciones en pantalla.'; return; }
+    const vs = SS.getVoices();
+    esVoice = vs.find(v => /^es[-_]/i.test(v.lang) && /helena|sabina|laura|elvira|dalia/i.test(v.name))
+      || vs.find(v => /^es/i.test(v.lang)) || null;
+    $('voiceInfo').textContent = esVoice ? 'Voz de la clase: ' + esVoice.name.replace(/^Microsoft\s+/, '').replace(/\s+-.*$/, '')
+      : (vs.length ? 'No encuentro una voz en español en este navegador: sigue las indicaciones en pantalla.' : '');
+  }
+  if (SS) { SS.addEventListener('voiceschanged', pickVoice); }
+  pickVoice();
+  const speaking = () => !!(SS && (SS.speaking || SS.pending));
+  function say(text) {
+    return new Promise(resolve => {
+      if (!SS) { setTimeout(resolve, 600 + text.length * 60); return; }
+      let done = false;
+      const fin = () => { if (!done) { done = true; resolve(); } };
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = esVoice ? esVoice.lang : 'es-ES';
+      if (esVoice) u.voice = esVoice;
+      u.onend = fin; u.onerror = fin;
+      SS.speak(u);
+      setTimeout(fin, 1500 + text.length * 95); // por si el navegador no avisa del final
+    });
+  }
+
+  /* ---------- Micrófono: elegir dispositivo y mostrar la calidad ---------- */
+  const LOOPBACK = /mezcla est[eé]reo|stereo mix|what u hear|loopback|wave out/i;
+  let micPref = null;
+  try { micPref = localStorage.getItem('micId'); } catch (e) { /* sin almacenamiento */ }
+  const cleanLabel = l => (l || '').replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)/i, '').trim();
+  async function listMics() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return [];
+    const ds = (await navigator.mediaDevices.enumerateDevices())
+      .filter(d => d.kind === 'audioinput' && d.deviceId !== 'default' && d.deviceId !== 'communications');
+    const real = ds.filter(d => !LOOPBACK.test(d.label)); // «Mezcla estéreo» nunca se ofrece
+    const ms = $('micSel'), cur = ms.value || micPref || '';
+    ms.textContent = '';
+    if (!real.length) { const o = document.createElement('option'); o.value = ''; o.textContent = 'Predeterminado'; ms.appendChild(o); }
+    real.forEach((d, i) => {
+      const o = document.createElement('option'); o.value = d.deviceId;
+      o.textContent = cleanLabel(d.label) || 'Micrófono ' + (i + 1);
+      ms.appendChild(o);
+    });
+    if ([...ms.options].some(o => o.value === cur)) ms.value = cur;
+    return real;
+  }
+  function showMicInfo(track) {
+    const st = track.getSettings ? track.getSettings() : {};
+    const rate = st.sampleRate || (ctx && ctx.sampleRate) || 0;
+    const label = track.label || '';
+    const info = $('micInfo');
+    let msg = 'Calidad: ' + Math.round(rate / 1000) + ' kHz.';
+    if (/bluetooth|hands-free|manos libres/i.test(label) && rate && rate <= 16000)
+      msg += ' Micrófono Bluetooth en modo manos libres: la afinación y el vibrato se miden bien; el aire y el brillo son aproximados. Con un micrófono con cable o USB tendrás más calidad.';
+    else if (rate && rate < 32000) msg += ' Calidad reducida: la afinación se mide bien; el aire y el brillo son aproximados.';
+    else msg += ' Buena calidad para analizar tu voz.';
+    info.textContent = msg;
+    info.className = 'hint';
+  }
+  $('micSel').addEventListener('change', async () => {
+    micPref = $('micSel').value;
+    try { localStorage.setItem('micId', micPref); } catch (e) { /* sin almacenamiento */ }
+    if (running && !L.running && !rec) { stop(); await start(); }
+  });
+  listMics().catch(() => {});
+
+  /* ---------- Clase guiada ---------- */
+  const L = { running: false, abort: false, skip: false, rec: null, comfort: null };
+  const NUM = ['', 'uno', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve', 'diez', 'once', 'doce'];
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const avg = a => a.length ? a.reduce((s, v) => s + v, 0) / a.length : NaN;
+  const spoken = m => NOTES_ES[pc(m)].replace('♯', ' sostenido') + ' ' + oct(m);
+  const showLine = t => { $('lessonLine').textContent = t; };
+  function checkAbort() { if (L.abort) throw new Error('abort'); }
+  async function sleep(ms) {
+    const end = performance.now() + ms;
+    while (performance.now() < end) { checkAbort(); if (L.skip) return; await new Promise(r => setTimeout(r, 100)); }
+  }
+  async function speak(text) { checkAbort(); showLine(text); await say(text); checkAbort(); }
+  function sayQuick(text) { showLine(text); if (!speaking()) say(text); }
+  async function count(from, to) {
+    for (let n = from; n <= to; n++) { checkAbort(); if (L.skip) return; await Promise.all([say(NUM[n]), sleep(1000)]); }
+  }
+  function setTarget(t) { target = t; sel.value = t == null || !Number.isInteger(t) ? '' : String(t); S.streak = 0; S.outTime = 0; }
+  const stepEls = () => [...$('lessonSteps').children];
+  function setStep(i) { stepEls().forEach((li, k) => { li.classList.toggle('active', k === i); if (k === i) li.classList.remove('done'); }); }
+  function doneStep(i) { const li = stepEls()[i]; if (li) { li.classList.remove('active'); li.classList.add('done'); } }
+  function setLessonUI(on) {
+    $('lessonStart').hidden = on; $('lessonSkip').hidden = !on; $('lessonStop').hidden = !on;
+    $('recBtn').disabled = on; $('songGo').disabled = on; $('songExt').disabled = on; $('micSel').disabled = on; $('lessonSel').disabled = on;
+  }
+  function loadComfort() { try { const v = +localStorage.getItem('comfortNote'); return v >= 36 && v <= 84 ? v : null; } catch (e) { return null; } }
+  function saveComfort(v) { try { localStorage.setItem('comfortNote', String(v)); } catch (e) { /* sin almacenamiento */ } }
+
+  // Graba solo mientras cantas: nada de la voz de la clase ni de las notas de referencia.
+  function lessonRecStart() {
+    const proc = ctx.createScriptProcessor(4096, 1, 1), mute = ctx.createGain(); mute.gain.value = 0;
+    const r = { proc, mute, chunks: [], total: 0, on: false, lastOn: false };
+    proc.onaudioprocess = e => {
+      const active = r.on && !speaking() && performance.now() >= toneUntil;
+      if (!active) { r.lastOn = false; return; }
+      if (!r.lastOn && r.total > 0) { const gap = new Float32Array(Math.round(ctx.sampleRate * 0.4)); r.chunks.push(gap); r.total += gap.length; }
+      r.lastOn = true;
+      const d = new Float32Array(e.inputBuffer.getChannelData(0)); r.chunks.push(d); r.total += d.length;
+    };
+    micSrc.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+    return r;
+  }
+  function lessonRecStop(r) {
+    r.proc.onaudioprocess = null;
+    try { micSrc.disconnect(r.proc); } catch (e) { /* ya desconectado */ }
+    r.proc.disconnect(); r.mute.disconnect();
+    const all = new Float32Array(r.total);
+    let o = 0; for (const c of r.chunks) { all.set(c, o); o += c.length; }
+    return all;
+  }
+
+  // Frase de referencia: varias notas seguidas con el mismo oscilador.
+  function playPhrase(steps) {
+    const c = ensureCtx(), o = c.createOscillator(), g = c.createGain();
+    o.type = 'triangle';
+    const t0 = c.currentTime + 0.05;
+    let t = t0;
+    g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(0.22, t0 + 0.05);
+    for (const s of steps) { o.frequency.setValueAtTime(hzOf(s.m), t); t += s.d; }
+    g.gain.setValueAtTime(0.22, t - 0.12); g.gain.linearRampToValueAtTime(0, t);
+    o.connect(g); g.connect(c.destination); o.start(t0); o.stop(t + 0.05);
+    const ms = (t - c.currentTime) * 1000 + 300;
+    toneUntil = performance.now() + ms;
+    return ms;
+  }
+
+  const centsTo = (m, tgt) => { let d = m - tgt; d -= 12 * Math.round(d / 12); return d * 100; };
+  const glideAt = (g, e) => e < g.up ? g.from + (g.to - g.from) * e / g.up
+    : e < g.up + g.down ? g.to - (g.to - g.from) * (e - g.up) / g.down : g.from;
+
+  function summarize(samples, tgt, voiced, jumps, tol) {
+    const out = { voiced, jumps, medianM: null };
+    if (!samples.length) return out;
+    const ms = samples.map(s => s.m).sort((a, b) => a - b);
+    const q = p => ms[Math.min(ms.length - 1, Math.floor(p * (ms.length - 1)))];
+    Object.assign(out, { medianM: q(0.5), p05: q(0.05), p95: q(0.95), spread: Math.round((q(0.95) - q(0.05)) * 100) });
+    if (tgt != null) {
+      const cs = samples.map(s => centsTo(s.m, tgt));
+      out.inTol = Math.round(cs.filter(c => Math.abs(c) <= 25).length / cs.length * 100);
+      out.medCents = Math.round(median(cs));
+    }
+    const withTg = samples.filter(s => s.tg != null);
+    if (withTg.length) out.follow = Math.round(withTg.filter(s => Math.abs(s.m - s.tg) <= tol).length / withTg.length * 100);
+    const t0 = samples[0].t, t1 = samples[samples.length - 1].t;
+    if (t1 - t0 > 2500) {
+      out.dbDrop = Math.round(avg(samples.filter(s => s.t < t0 + 1200).map(s => s.db)) - avg(samples.filter(s => s.t > t1 - 1200).map(s => s.db)));
+    }
+    return out;
+  }
+
+  // Ventana de canto con correcciones habladas en vivo.
+  //   secs: segundos con voz para terminar · wall: segundos de reloj (sirenas y frases)
+  //   coach: 'pitch' | 'steady' | 'presence' | 'glide' | 'phrase' | 'none'
+  //   glide: {from, to, up, down} línea que se desliza · path: [{m, d}] frase de notas
+  //   cues: [{at, text}] avisos por segundos cantados · tol: semitonos para «seguir la línea»
+  function singWindow(o) {
+    const { secs = 5, wall = null, tgt = null, coach = 'pitch', glide = null, path = null, cues = [], support = false, tol = 1.5 } = o;
+    const maxSecs = o.maxSecs || (wall || secs) + 12;
+    const pathTotal = path ? path.reduce((s, x) => s + x.d, 0) : 0;
+    const pathAt = e => { if (e < 0) return path[0].m; let acc = 0; for (const s of path) { if (e < acc + s.d) return s.m; acc += s.d; } return null; };
+    const moving = !!(glide || path);
+    return new Promise((resolve, reject) => {
+      const samples = [], said = new Set();
+      const t0 = performance.now();
+      let voiced = 0, lastVoice = t0, lastCoach = t0, lastNoVoice = 0, praiseIdx = 0, presenceSaid = false;
+      let jumps = 0, lastJumpT = -1e9, lastJumpMsg = 0, run = [], steadyRef = null, breaks = 0, prevT = null;
+      const praise = ['Ahí está. Aguanta.', 'Muy bien, sigue así.', 'Perfecto, mantenla.', 'Eso es.'];
+      const tgtNow = now => glide ? glideAt(glide, Math.max(0, (now - t0) / 1000)) : path ? pathAt((now - t0) / 1000) : tgt;
+      if (moving) {
+        const ns = glide ? [glide.from, glide.to] : path.map(s => s.m);
+        const lo = Math.min(...ns), hi = Math.max(...ns);
+        viewLock = (lo + hi) / 2; viewSpan = hi - lo + 6; target = ns[0]; sel.value = '';
+      }
+      const hook = (ms, rms, now, dt) => {
+        if (speaking() || now < toneUntil) { run = []; prevT = null; return; }
+        if (ms == null) return; // un hueco corto (el «crack» de un salto) no borra la referencia
+        // La línea se compara con la de hace 0,3 s: retraso de los auriculares y de la reacción.
+        samples.push({ t: now, m: ms, db: 20 * Math.log10(rms + 1e-9), tg: moving ? tgtNow(now - 300) : null });
+        voiced += dt; lastVoice = now;
+        // Corte de sonido (legato): hueco de 0,2 a 2 s mientras dura el ejercicio
+        if (moving && prevT != null && now - prevT > 200 && now - prevT < 2000 && (!path || (now - t0) / 1000 < pathTotal)) breaks++;
+        prevT = now;
+        // Salto: más de 3 semitonos en menos de 300 ms (con o sin hueco en medio)
+        run.push({ t: now, m: ms });
+        while (run.length && now - run[0].t > 300) run.shift();
+        if (run.length >= 3 && Math.abs(ms - run[0].m) > 3 && now - lastJumpT > 500) {
+          jumps++; lastJumpT = now;
+          if (coach === 'glide' && now - lastJumpMsg > 2500) { sayQuick('Sin saltar. Más despacio.'); lastJumpMsg = now; lastCoach = now; }
+        }
+      };
+      frameHooks.add(hook);
+      if (L.rec) L.rec.on = true;
+      const timer = setInterval(() => {
+        const now = performance.now();
+        const finish = err => {
+          clearInterval(timer); frameHooks.delete(hook);
+          if (L.rec) L.rec.on = false;
+          if (moving) { viewLock = null; viewSpan = null; target = null; }
+          if (err) { reject(err); return; }
+          const out = summarize(samples, tgt, voiced, jumps, tol);
+          out.breaks = breaks;
+          if (path) { // ¿se apaga la última nota de la frase?
+            const T = t0 + (pathTotal - path[path.length - 1].d) * 1000, Tend = t0 + pathTotal * 1000 + 600;
+            const ls = samples.filter(s => s.t >= T + 300 && s.t <= Tend);
+            if (ls.length > 20) {
+              const tEnd = ls[ls.length - 1].t;
+              const e = ls.filter(s => s.t < T + 900).map(s => s.db), l = ls.filter(s => s.t > tEnd - 800).map(s => s.db);
+              if (e.length && l.length) out.endDrop = Math.round(avg(e) - avg(l));
+            }
+          }
+          resolve(out);
+        };
+        if (L.abort) return finish(new Error('abort'));
+        if (moving) { const tn = tgtNow(now); if (tn != null) target = tn; }
+        const doneByTime = wall != null ? (now - t0) / 1000 >= wall : voiced >= secs;
+        if (L.skip || doneByTime || now - t0 > maxSecs * 1000) return finish();
+        for (const c of cues) {
+          if (!said.has(c) && voiced >= c.at && !speaking()) { said.add(c); sayQuick(c.text); lastCoach = now; return; }
+        }
+        const every = coach === 'glide' ? 1500 : coach === 'phrase' ? 1200 : 1800;
+        if (speaking() || now - lastCoach < every) return;
+        const recent = samples.filter(s => s.t > now - 800);
+        if (recent.length < 10) {
+          if (coach !== 'none' && now - lastVoice > 3000 && now - lastNoVoice > 5000) {
+            sayQuick('No te oigo. Canta un poco más fuerte.'); lastNoVoice = now; lastCoach = now;
+          }
+          return;
+        }
+        lastCoach = now;
+        const mRecent = median(recent.map(s => s.m));
+        if (coach === 'presence') { if (!presenceSaid && voiced > secs / 2) { sayQuick('Muy bien, sigue.'); presenceSaid = true; } return; }
+        if (coach === 'steady') {
+          if (steadyRef == null) { if (voiced >= 1) steadyRef = median(samples.map(s => s.m)); return; }
+          const d = (mRecent - steadyRef) * 100;
+          sayQuick(Math.abs(d) > 50 ? 'Quieta. Vuelve a tu primera nota.' : (praiseIdx++ % 2 ? 'Muy bien, no la muevas.' : 'Así, quieta.'));
+          return;
+        }
+        if (coach === 'glide') {
+          const d = (mRecent - tgtNow(now - 400)) * 100;
+          if (Math.abs(d) <= 150) { if (praiseIdx++ % 2 === 0) sayQuick('Bien, sigue la línea.'); }
+          else sayQuick(d > 0 ? 'Más abajo. Sigue la línea.' : 'Más arriba. Sigue la línea.');
+          return;
+        }
+        if (coach === 'phrase') {
+          const e = (now - t0) / 1000, lastStart = pathTotal - path[path.length - 1].d;
+          if (e > lastStart + 1 && e < pathTotal + 0.3) {
+            const T = t0 + lastStart * 1000;
+            const early = samples.filter(s => s.t >= T + 300 && s.t < T + 900).map(s => s.db);
+            if (early.length > 10 && avg(early) - avg(recent.map(s => s.db)) > 5) { sayQuick('Sostén. Apoya el aire.'); return; }
+          }
+          const tg = tgtNow(now - 300);
+          if (tg == null) return;
+          // Solo muestras de la nota actual: justo al cambiar de nota no se corrige.
+          const same = recent.filter(s => s.tg === tg);
+          if (same.length < 10) return;
+          const d = (median(same.map(s => s.m)) - tg) * 100;
+          if (Math.abs(d) > 60) sayQuick(d > 0 ? 'Un poco más abajo.' : 'Un poco más arriba.');
+          else if (praiseIdx++ % 3 === 0) sayQuick('Bien.');
+          return;
+        }
+        if (coach !== 'pitch' || tgt == null) return;
+        const firstT = samples[0].t;
+        if (support && now - firstT > 2500) {
+          const e = avg(samples.filter(s => s.t < firstT + 1200).map(s => s.db)), r = avg(recent.map(s => s.db));
+          if (e - r > 5) { sayQuick('Apoya el aire. Que no se apague.'); return; }
+        }
+        const d = median(recent.map(s => centsTo(s.m, tgt)));
+        const early = samples.filter(s => s.t < firstT + 1500).map(s => centsTo(s.m, tgt));
+        if (now - firstT > 3000 && early.length > 20 && median(early) - d > 25 && d < -15) sayQuick('Te estás bajando. Apoya el aire.');
+        else if (Math.abs(d) <= 25) sayQuick(praise[praiseIdx++ % praise.length]);
+        else if (d > 0) sayQuick(d > 100 ? 'Estás bastante alto. Baja.' : 'Un poco más abajo.');
+        else sayQuick(d < -100 ? 'Estás bastante bajo. Sube.' : 'Un poco más arriba.');
+      }, 100);
+    });
+  }
+
+  function feedbackFor(r) {
+    if (r.voiced < 2 || r.inTol == null) return 'No te he oído mucho en esta nota. En la siguiente, canta un poco más fuerte.';
+    if (r.inTol >= 75) return '¡Muy bien! Afinada el ' + r.inTol + ' por ciento del tiempo.';
+    if (r.medCents > 25) return 'La nota te quedó un poco alta. Afinada el ' + r.inTol + ' por ciento del tiempo.';
+    if (r.medCents < -25) return 'La nota te quedó un poco baja. Afinada el ' + r.inTol + ' por ciento del tiempo.';
+    return 'Afinada el ' + r.inTol + ' por ciento del tiempo. Intenta que la nota no se mueva.';
+  }
+  function glideFeedback(r) {
+    if (r.voiced < 2 || r.follow == null) return 'No te he oído bien en la sirena. En la siguiente, un poco más fuerte.';
+    const j = r.jumps === 0 ? ' y sin saltos. ¡Muy bien!'
+      : ', pero diste ' + (r.jumps === 1 ? 'un salto' : r.jumps + ' saltos') + '. Donde la voz quiera saltar, ve más despacio y más suave.';
+    return 'Seguiste la línea el ' + r.follow + ' por ciento del tiempo' + j;
+  }
+  function legatoFeedback(r) {
+    if (r.voiced < 2 || r.follow == null) return 'No te he oído bien. La próxima, un poco más fuerte.';
+    return 'Seguiste la línea el ' + r.follow + ' por ciento del tiempo' + (r.breaks === 0 ? ' y sin cortes. ¡Muy ligado!'
+      : ', con ' + (r.breaks === 1 ? 'un corte' : r.breaks + ' cortes') + ' del sonido. Intenta que no se interrumpa.');
+  }
+  function phraseFeedback(r) {
+    if (r.voiced < 1.5 || r.follow == null) return 'No te he oído bien en la frase. La próxima, un poco más fuerte.';
+    let t = 'Seguiste las notas el ' + r.follow + ' por ciento del tiempo';
+    if (r.endDrop == null) t += '.';
+    else if (r.endDrop >= 5) t += ', pero la nota final perdió ' + r.endDrop + ' decibelios. Apoya el aire hasta el final.';
+    else t += ', y la nota final se mantuvo firme. ¡Así se cierra un bolero!';
+    return t;
+  }
+  async function glideStep(from, to, up, down, opts = {}) {
+    from = clamp(from, 36, 84); to = clamp(to, 36, 84);
+    setTarget(from);
+    await speak('Esta es la nota de inicio.');
+    playTone(from);
+    await sleep(2500);
+    await speak('Tres, dos, uno, ya.');
+    const r = await singWindow({ wall: up + down + 0.5, maxSecs: up + down + 4, glide: { from, to, up, down }, coach: 'glide' });
+    L.skip = false;
+    await speak(opts.legato ? legatoFeedback(r) : glideFeedback(r));
+    return r;
+  }
+  async function phraseStep(steps, cue) {
+    steps = steps.map(s => ({ m: clamp(s.m, 36, 84), d: s.d }));
+    setTarget(steps[0].m);
+    await speak('Escucha.');
+    await sleep(playPhrase(steps));
+    await speak(cue);
+    const total = steps.reduce((s, x) => s + x.d, 0);
+    const r = await singWindow({ wall: total + 0.8, maxSecs: total + 4, path: steps, coach: 'phrase', tol: 0.4 });
+    L.skip = false;
+    await speak(phraseFeedback(r));
+    return r;
+  }
+
+  /* ---------- Lecciones ---------- */
+  async function lesson1() {
+    await speak('Hola. Empezamos la lección uno: respiración y notas largas. Ponte de pie, con los hombros sueltos.');
+    await sleep(1200);
+
+    setStep(0);
+    await speak('Primero, respiración. Tres veces. Inspira por la nariz en cuatro tiempos y suelta el aire con una ese larga en ocho.');
+    for (let rep = 1; rep <= 3 && !L.skip; rep++) {
+      await speak(rep === 1 ? 'Inspira.' : 'Otra vez. Inspira.');
+      await count(2, 4);
+      if (L.skip) break;
+      await speak('Suelta. Sss.');
+      await count(2, 8);
+    }
+    L.skip = false; doneStep(0);
+
+    setStep(1);
+    await speak('Ahora tararea con la boca cerrada, mmm, en una nota cómoda y sin esfuerzo. Empieza cuando quieras.');
+    const hum = await singWindow({ secs: 5, coach: 'presence' });
+    L.skip = false;
+    L.comfort = hum.medianM != null ? clamp(Math.round(hum.medianM), 40, 76) : (L.comfort || 57);
+    if (hum.medianM != null) saveComfort(L.comfort);
+    await speak(hum.medianM != null ? 'Muy bien. Tu nota cómoda es ' + spoken(L.comfort) + '. La usaremos de base.'
+      : 'No te he oído bien. Usaremos una nota media.');
+    doneStep(1);
+
+    const offs = [0, 2, -2];
+    for (let k = 0; k < 3; k++) {
+      setStep(2 + k);
+      const tgt = clamp(L.comfort + offs[k], 36, 84);
+      setTarget(tgt);
+      await speak(k === 0 ? 'Nota uno. Escucha esta nota.' : k === 1 ? 'Nota dos, un poco más aguda. Escucha.' : 'Nota tres, un poco más grave. Escucha.');
+      playTone(tgt);
+      await sleep(2500);
+      await speak('Ahora tú. Canta aaa en esa nota y mantenla.');
+      const r = await singWindow({ secs: 6, tgt, coach: 'pitch' });
+      L.skip = false;
+      await speak(feedbackFor(r));
+      doneStep(2 + k);
+    }
+    setTarget(null);
+
+    setStep(5);
+    await speak('Última. Haz una sirena: con la boca en u, desliza la voz de grave a agudo y vuelve a bajar, suave y sin forzar. Dos veces.');
+    const s = await singWindow({ secs: 7, coach: 'none', maxSecs: 16 });
+    L.skip = false;
+    if (s.medianM != null) await speak('Llegaste de ' + spoken(Math.round(s.p05)) + ' a ' + spoken(Math.round(s.p95)) + '. ¡Bien!');
+    doneStep(5);
+  }
+
+  async function lesson2() {
+    await speak('Hola de nuevo. Lección dos: notas quietas y sirenas lentas. De pie y con los hombros sueltos.');
+    await sleep(1000);
+
+    setStep(0);
+    await speak('Respiración con apoyo, dos veces. Inspira en cuatro y suelta con una ese larga en doce. Intenta que el aire salga parejo hasta el final.');
+    for (let rep = 1; rep <= 2 && !L.skip; rep++) {
+      await speak(rep === 1 ? 'Inspira.' : 'Otra vez. Inspira.');
+      await count(2, 4);
+      if (L.skip) break;
+      await speak('Suelta. Sss.');
+      await count(2, 12);
+    }
+    L.skip = false; doneStep(0);
+
+    setStep(1);
+    await speak('Ahora tararea, mmm, en una nota cómoda. Esta vez una sola nota, quieta, como una línea recta. Cinco segundos.');
+    const hum = await singWindow({ secs: 5, coach: 'steady' });
+    L.skip = false;
+    if (hum.medianM != null) {
+      L.comfort = clamp(Math.round(hum.medianM), 40, 76); saveComfort(L.comfort);
+      await speak(hum.spread <= 60 ? '¡Muy bien, quieta! Tu nota es ' + spoken(L.comfort) + '.'
+        : 'Tu nota es ' + spoken(L.comfort) + ', pero todavía se movía un poco. Lo seguiremos practicando.');
+    } else {
+      L.comfort = L.comfort || 57;
+      await speak('No te he oído bien. Usaré tu nota de la clase anterior.');
+    }
+    doneStep(1);
+
+    const offs = [0, 3, -2];
+    for (let k = 0; k < 3; k++) {
+      setStep(2 + k);
+      const tgt = clamp(L.comfort + offs[k], 36, 84);
+      setTarget(tgt);
+      await speak(k === 0 ? 'Igualar notas. Escucha.' : 'Otra nota. Escucha.');
+      playTone(tgt);
+      await sleep(2500);
+      await speak('Tararéala primero, mmm. Cuando te avise, abre a aaa sin cambiar la nota.');
+      const r = await singWindow({ secs: 7, tgt, coach: 'pitch', cues: [{ at: 3, text: 'Ahora abre: aaa.' }] });
+      L.skip = false;
+      await speak(feedbackFor(r));
+      doneStep(2 + k);
+    }
+    setTarget(null);
+
+    setStep(5);
+    await speak('Sirenas lentas. Si puedes, hazlas con los labios vibrando, brrr. Si no, con la boca en u. Sigue la línea verde de la pantalla: sube despacio cuatro segundos y baja en otros cuatro. Sin saltos.');
+    await glideStep(L.comfort - 3, L.comfort + 4, 4, 4);
+    doneStep(5);
+
+    setStep(6);
+    await speak('Ahora una sirena más larga, que cruza tu cambio de voz. Cinco segundos subiendo y cinco bajando. Si la voz quiere dar un salto, ve más despacio y más suave.');
+    await glideStep(L.comfort - 5, L.comfort + 10, 5, 5);
+    doneStep(6);
+
+    setStep(7);
+    const hi = clamp(L.comfort + 5, 36, 84);
+    setTarget(hi);
+    await speak('Última. Una nota más aguda, con apoyo: que no se apague al final. Escucha.');
+    playTone(hi);
+    await sleep(2500);
+    await speak('Ahora tú, aaa, con el aire firme hasta el final.');
+    const r = await singWindow({ secs: 5, tgt: hi, coach: 'pitch', support: true });
+    L.skip = false;
+    await speak(feedbackFor(r) + (r.dbDrop != null && r.dbDrop >= 5 ? ' Al final se te apagaba un poco: apoya más el aire.' : ' Y el volumen se mantuvo firme.'));
+    doneStep(7);
+    setTarget(null);
+  }
+
+  async function lesson3() {
+    await speak('Lección tres: bolero. Hoy trabajamos el final de las frases, el aire y el legato. De pie, con los hombros sueltos.');
+    await sleep(800);
+
+    setStep(0);
+    await speak('Respiración de cantante. Entre frase y frase hay poco tiempo: inspira rápido, en un tiempo, por la boca, y suelta en ocho. Tres veces.');
+    for (let rep = 1; rep <= 3 && !L.skip; rep++) {
+      await speak(rep === 1 ? '¡Inspira!' : 'Otra vez. ¡Inspira!');
+      await sleep(700);
+      if (L.skip) break;
+      await speak('Suelta. Sss.');
+      await count(2, 8);
+    }
+    L.skip = false; doneStep(0);
+
+    setStep(1);
+    await speak('Tararea, mmm, en tu nota cómoda. Quieta, cuatro segundos.');
+    const hum = await singWindow({ secs: 4, coach: 'steady' });
+    L.skip = false;
+    if (hum.medianM != null) { L.comfort = clamp(Math.round(hum.medianM), 40, 76); saveComfort(L.comfort); }
+    L.comfort = L.comfort || 47;
+    await speak('Bien. Tu nota de hoy es ' + spoken(L.comfort) + '.');
+    doneStep(1);
+    const c = L.comfort;
+
+    setStep(2);
+    await speak('Final de frase. Vas a oír tres notas; la última dura más. Cántalas con la, la, laaa, y sostén la última con el aire firme hasta el final, como en un bolero.');
+    await phraseStep([{ m: c + 4, d: 1 }, { m: c + 2, d: 1 }, { m: c, d: 3 }], 'Ahora tú. Tres, dos, uno, ya.');
+    await phraseStep([{ m: c + 4, d: 1 }, { m: c + 2, d: 1 }, { m: c, d: 3 }], 'Otra vez. Tres, dos, uno, ya.');
+    doneStep(2);
+
+    setStep(3);
+    await speak('Legato: unir las notas sin cortar el sonido. Con una u, sigue la línea verde, que sube y baja despacio. No pares en ningún momento.');
+    await glideStep(c, c + 4, 3, 3, { legato: true });
+    doneStep(3);
+
+    setStep(4);
+    await speak('Ahora una frase que sube. Sin empujar ni gritar: el aire hace el trabajo.');
+    await phraseStep([{ m: c + 3, d: 1 }, { m: c + 5, d: 1 }, { m: c + 8, d: 3 }], 'Tú. Tres, dos, uno, ya.');
+    doneStep(4);
+
+    setStep(5);
+    await speak('Último: el remate de un bolero. Una frase que baja despacio y termina en una nota larga de cuatro segundos. Llega al final con aire.');
+    await phraseStep([{ m: c + 7, d: 1 }, { m: c + 5, d: 1 }, { m: c + 4, d: 1 }, { m: c + 2, d: 1 }, { m: c, d: 4 }], 'Tú. Tres, dos, uno, ya.');
+    doneStep(5);
+    setTarget(null);
+  }
+
+  const LESSONS = {
+    1: { title: 'Respiración y notas largas · unos 4 minutos', steps: ['Respiración', 'Tarareo', 'Nota 1', 'Nota 2', 'Nota 3', 'Sirena'], run: lesson1 },
+    2: { title: 'Notas quietas y sirenas lentas · unos 6 minutos', steps: ['Respiración', 'Tarareo quieto', 'Nota 1', 'Nota 2', 'Nota 3', 'Sirena corta', 'Sirena larga', 'Nota con apoyo'], run: lesson2 },
+    3: { title: 'Bolero: finales de frase y legato · unos 6 minutos', steps: ['Respiración rápida', 'Tarareo', 'Final de frase', 'Legato', 'Subida con apoyo', 'Remate de bolero'], run: lesson3 },
+  };
+  function renderLesson(id) {
+    const ls = LESSONS[id];
+    $('h-lesson').textContent = ls.title;
+    const ol = $('lessonSteps'); ol.textContent = '';
+    ls.steps.forEach(s => { const li = document.createElement('li'); li.textContent = s; ol.appendChild(li); });
+  }
+  (() => {
+    let last = 2;
+    try { last = +localStorage.getItem('lastLesson') || 2; } catch (e) { /* sin almacenamiento */ }
+    const def = LESSONS[last + 1] ? last + 1 : last;
+    $('lessonSel').value = String(def);
+    renderLesson(def);
+  })();
+  $('lessonSel').addEventListener('change', () => renderLesson($('lessonSel').value));
+
+  async function runLesson() {
+    if (L.running || rec) return;
+    const id = $('lessonSel').value, lesson = LESSONS[id];
+    if (location.protocol === 'file:') { showLine('Para la clase, abre el afinador desde http://127.0.0.1:8765/'); return; }
+    if (!running) { await start(); if (!running) { showLine('Necesito el micrófono para la clase.'); return; } }
+    Object.assign(L, { running: true, abort: false, skip: false, comfort: loadComfort() });
+    renderLesson(id);
+    setLessonUI(true);
+    L.rec = lessonRecStart();
+    let saved = null, finished = false;
+    try {
+      await lesson.run();
+      const all = lessonRecStop(L.rec); L.rec = null;
+      if (all.length > ctx.sampleRate) { try { saved = await uploadWav(all, ctx.sampleRate, 'clase' + id); } catch (e) { saved = null; } }
+      finished = true;
+      try { localStorage.setItem('lastLesson', id); } catch (e) { /* sin almacenamiento */ }
+      await speak(saved ? 'Lección terminada. Escribe listo en el chat y analizo tu grabación.'
+        : 'Lección terminada, pero no pude guardar la grabación. Avisa a Claude en el chat.');
+      if (saved) showLine('Lección terminada. Grabación guardada: ' + saved.nombre + '. Escribe «listo» en el chat.');
+    } catch (e) {
+      if (e.message !== 'abort') console.error(e);
+      if (SS) SS.cancel();
+      if (!finished) showLine('Clase detenida. Puedes empezarla otra vez cuando quieras.');
+    } finally {
+      if (L.rec) { lessonRecStop(L.rec); L.rec = null; }
+      setTarget(null); viewLock = null; viewSpan = null;
+      L.running = false; setLessonUI(false); updateRecButtons();
+      stepEls().forEach(li => li.classList.remove('active'));
+    }
+  }
+  $('lessonStart').addEventListener('click', runLesson);
+  $('lessonSkip').addEventListener('click', () => { L.skip = true; if (SS) SS.cancel(); });
+  $('lessonStop').addEventListener('click', () => { L.abort = true; if (SS) SS.cancel(); });
+
+  /* ---------- Canción completa con karaoke de YouTube ---------- */
+  // Karaokes comprobados que YouTube deja insertar (30/11/2026)
+  const DEFAULT_SONGS = [
+    { t: 'Sabor a mí', id: 'XtMqrvvkXeo' },        // piano, tono La, voz masculina
+    { t: 'Bésame mucho', id: 'kLFwe_S4o8w' },      // versión Los Panchos
+    { t: 'Gavilán o paloma', id: 'FBhVNyvoOsU' },  // Karaokanta
+  ];
+  function loadSongs() {
+    try { const s = JSON.parse(localStorage.getItem('songs') || 'null'); if (Array.isArray(s) && s.length) return s; } catch (e) { /* sin datos */ }
+    return DEFAULT_SONGS.map(x => ({ ...x }));
+  }
+  let songs = loadSongs();
+  const saveSongs = () => { try { localStorage.setItem('songs', JSON.stringify(songs.slice(0, 40))); } catch (e) { /* sin almacenamiento */ } };
+  const songMsg = t => { $('songMsg').textContent = t; };
+  const ytId = s => {
+    const str = String(s || '').trim();
+    const m = str.match(/(?:youtu\.be\/|[?&]v=|\/embed\/|\/shorts\/|\/live\/)([\w-]{11})/) || str.match(/^([\w-]{11})$/);
+    return m ? m[1] : null;
+  };
+  function renderSongs(selIdx) {
+    const s = $('songList'); s.textContent = '';
+    const o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'Nueva canción…'; s.appendChild(o0);
+    songs.forEach((x, i) => { const o = document.createElement('option'); o.value = String(i); o.textContent = x.t + (x.id ? '' : ' (sin video)'); s.appendChild(o); });
+    s.value = selIdx == null || selIdx < 0 ? '' : String(selIdx);
+  }
+  function updateSearchLink() {
+    const t = $('songTitle').value.trim();
+    $('ytSearch').href = 'https://www.youtube.com/results?search_query=' + encodeURIComponent((t ? t + ' ' : '') + 'karaoke');
+  }
+  function fillSong(i) {
+    const x = songs[i];
+    $('songTitle').value = x ? x.t : '';
+    $('songUrl').value = x && x.id ? 'https://www.youtube.com/watch?v=' + x.id : '';
+    updateSearchLink();
+  }
+  function rememberSong(t, id) {
+    if (!t) return;
+    let i = songs.findIndex(x => x.t.toLowerCase() === t.toLowerCase());
+    if (i >= 0) { if (id) songs[i].id = id; } else { songs.unshift({ t, id: id || '' }); i = 0; }
+    saveSongs(); renderSongs(i);
+  }
+  renderSongs(0); fillSong(0);
+  $('songList').addEventListener('change', () => {
+    const v = $('songList').value;
+    fillSong(v === '' ? -1 : +v);
+    if (v !== '' && songs[+v].id) loadVideo(songs[+v].id).catch(() => songMsg('No pude cargar YouTube. Revisa tu conexión a internet.'));
+  });
+  $('songTitle').addEventListener('input', updateSearchLink);
+
+  let ytApi = null, player = null, playerVid = null, ytBlocked = false;
+  function loadYT() {
+    if (ytApi) return ytApi;
+    ytApi = new Promise((res, rej) => {
+      if (window.YT && window.YT.Player) { res(window.YT); return; }
+      window.onYouTubeIframeAPIReady = () => res(window.YT);
+      const s = document.createElement('script');
+      s.src = 'https://www.youtube.com/iframe_api';
+      s.onerror = () => rej(new Error('red'));
+      document.head.appendChild(s);
+      setTimeout(() => rej(new Error('tiempo')), 15000);
+    });
+    ytApi.catch(() => { ytApi = null; });
+    return ytApi;
+  }
+  let lastTriedId = null;
+  async function loadVideo(id) {
+    lastTriedId = id;
+    $('ytOpen').hidden = true;
+    const YT = await loadYT();
+    ytBlocked = false;
+    $('ytEmpty').hidden = true;
+    if (player) { if (playerVid !== id) { player.cueVideoById(id); playerVid = id; } return player; }
+    return new Promise(res => {
+      player = new YT.Player('ytPlayer', {
+        host: 'https://www.youtube-nocookie.com', videoId: id,
+        playerVars: { rel: 0, playsinline: 1, origin: location.origin },
+        events: { onReady: () => { playerVid = id; res(player); }, onStateChange: e => onYtState(e.data), onError: e => onYtError(e.data) }
+      });
+    });
+  }
+  function onYtError(code) {
+    ytBlocked = true;
+    if (lastTriedId && (code === 101 || code === 150)) {
+      $('ytOpen').href = 'https://www.youtube.com/watch?v=' + lastTriedId;
+      $('ytOpen').hidden = false;
+    }
+    songMsg(code === 101 || code === 150 ? 'El autor de este video no permite verlo fuera de YouTube. Elige otro karaoke o pulsa «Abrir en YouTube y grabar».'
+      : code === 100 ? 'Ese video ya no existe o es privado. Elige otro.'
+      : code === 2 ? 'El enlace no parece un video de YouTube válido.'
+      : 'YouTube no pudo reproducir este video aquí (código ' + code + '). Prueba con otro.');
+    if (rec && rec.song && rec.state !== 'rec') finishRec(true);
+  }
+  function onYtState(s) {
+    const P = window.YT && window.YT.PlayerState;
+    if (!P) return;
+    if (s === P.PLAYING && rec && rec.song && rec.state === 'armed') startRecording(rec);
+    if (s === P.ENDED && rec && rec.song && rec.state === 'rec') finishRec(false);
+  }
+  $('songLoad').addEventListener('click', async () => {
+    const id = ytId($('songUrl').value);
+    if (!id) { songMsg('Pega el enlace de un video de YouTube, por ejemplo https://www.youtube.com/watch?v=…'); return; }
+    rememberSong($('songTitle').value.trim() || 'Canción', id);
+    songMsg('Cargando el video…');
+    try { await loadVideo(id); if (!ytBlocked) songMsg('Video listo. Pulsa «Cantar y grabar» cuando quieras.'); }
+    catch (e) { songMsg('No pude cargar YouTube. Revisa tu conexión a internet.'); }
+  });
+  $('songExt').addEventListener('click', async () => {
+    if (rec || L.running) return;
+    const id = ytId($('songUrl').value);
+    if (!id) { songMsg('Pega primero el enlace del video de YouTube.'); return; }
+    const title = $('songTitle').value.trim() || 'Canción';
+    rememberSong(title, id);
+    // La ventana se abre en el mismo clic (si no, el navegador la bloquea).
+    const w = window.open('https://www.youtube.com/watch?v=' + id, 'karaoke-youtube', 'width=820,height=560');
+    if (!w) {
+      $('ytOpen').href = 'https://www.youtube.com/watch?v=' + id; $('ytOpen').hidden = false;
+      songMsg('Brave bloqueó la ventana. Ábrela con el enlace de abajo, o permite las ventanas emergentes para 127.0.0.1, y vuelve a intentarlo.');
+      return;
+    }
+    if (player) { try { player.pauseVideo(); } catch (e) { /* sin video */ } }
+    const slug = title.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    const r = await beginRec({ dur: 480, tipo: ('c-' + slug).slice(0, 20).replace(/-+$/, ''), titulo: title, song: true, countdown: 0, msg: songMsg });
+    if (r) { r.ext = true; songMsg('Grabando. Dale play en la ventana de YouTube. Cuando acabe la canción, pulsa «Parar y guardar».'); }
+  });
+  $('songGo').addEventListener('click', async () => {
+    if (rec && rec.song) {
+      if (player && rec.state === 'rec') { try { player.pauseVideo(); } catch (e) { /* sin video */ } }
+      finishRec(rec.state !== 'rec');
+      return;
+    }
+    if (rec || L.running) return;
+    const title = $('songTitle').value.trim() || 'Canción';
+    const id = ytId($('songUrl').value);
+    if ($('songUrl').value.trim() && !id) { songMsg('El enlace no parece de YouTube. Corrígelo o bórralo para grabar sin video.'); return; }
+    rememberSong(title, id);
+    const slug = title.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    const tipo = ('c-' + slug).slice(0, 20).replace(/-+$/, '');
+    if (id) {
+      songMsg('Cargando el video…');
+      try { await loadVideo(id); } catch (e) { songMsg('No pude cargar YouTube. Para grabar sin video, borra el enlace y pulsa otra vez.'); return; }
+      if (ytBlocked) return;
+      const r = await beginRec({ dur: 480, tipo, titulo: title, song: true, countdown: 0, armed: true, msg: songMsg,
+        armedMsg: 'Lista. La grabación empieza cuando arranque el video.' });
+      if (!r) return;
+      try { player.seekTo(0, true); player.playVideo(); } catch (e) { /* el usuario puede pulsar play */ }
+      setTimeout(() => { if (rec === r && r.state === 'armed') songMsg('Pulsa play en el video: la grabación empezará sola.'); }, 2500);
+    } else {
+      await beginRec({ dur: 480, tipo, titulo: title, song: true, countdown: 3, msg: songMsg });
+    }
+  });
+
+  renderStats(true);
+  resize();
+})();
+</script>
+</body>
+</html>
